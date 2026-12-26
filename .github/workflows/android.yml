@@ -9,6 +9,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
       - name: Projeyi indir
         uses: actions/checkout@v4
@@ -24,13 +28,16 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Android SDK kur
-        uses: android-actions/setup-android@v3
-        with:
-          accept-android-sdk-licenses: true
-
-      - name: SDK bileşenlerini yükle
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Android SDK bileşenlerini hazırla
+        run: |
+          echo "Android SDK kontrol ediliyor..."
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager bulunamadı."
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: APK oluştur
         run: gradle assembleDebug
