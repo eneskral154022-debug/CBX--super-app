@@ -5,16 +5,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -254,6 +257,7 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
                                     scope.launch {
                                         loading = true
                                         try {
+
                                             val data = JSONObject()
                                                 .put("requestId", request.first)
                                                 .put("action", "accept")
@@ -367,7 +371,6 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
                     label = { Text("E-posta") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
-                )
             }
 
             OutlinedTextField(
