@@ -51,7 +51,7 @@ fun CbxApp() {
         ) { padding ->
             when (page) {
                 "ai" -> AiScreen(Modifier.padding(padding))
-                "connect" -> ConnectScreen(Modifier.padding(padding))
+                "connect" -> ConnectAuthScreen(Modifier.padding(padding))
                 "profile" -> ProfileScreen(Modifier.padding(padding))
                 else -> HomeScreen(Modifier.padding(padding), onAi = { page = "ai" }, onConnect = { page = "connect" })
             }
