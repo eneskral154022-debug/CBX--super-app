@@ -371,6 +371,7 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
                     label = { Text("E-posta") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
+                )
             }
 
             OutlinedTextField(
