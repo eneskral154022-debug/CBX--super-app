@@ -20,9 +20,41 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.net.URLEncoder
 
 private val connectClient = OkHttpClient()
 private const val CBX_API = "http://127.0.0.1:3000"
+
+private fun connectRequest(
+    path: String,
+    token: String? = null,
+    method: String = "GET",
+    data: JSONObject? = null
+): JSONObject {
+    val builder = Request.Builder().url("$CBX_API$path")
+
+    if (token != null) {
+        builder.header("Authorization", "Bearer $token")
+    }
+
+    if (method == "POST") {
+        val body = (data ?: JSONObject()).toString().toRequestBody(
+            "application/json; charset=utf-8".toMediaType()
+        )
+        builder.post(body)
+    }
+
+    connectClient.newCall(builder.build()).execute().use { response ->
+        val text = response.body?.string().orEmpty()
+        val json = JSONObject(text.ifBlank { "{}" })
+
+        if (!response.isSuccessful) {
+            throw Exception(json.optString("error", "İşlem başarısız."))
+        }
+
+        return json
+    }
+}
 
 @Composable
 fun ConnectAuthScreen(modifier: Modifier = Modifier) {
@@ -41,9 +73,56 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
     var message by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
 
+    var searchText by remember { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf(listOf<String>()) }
+    var incomingRequests by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var friends by remember { mutableStateOf(listOf<String>()) }
+
+    val token = prefs.getString("token", null) ?: ""
+
+    fun loadSocialData() {
+        scope.launch {
+            loading = true
+            try {
+                val data = withContext(Dispatchers.IO) {
+                    val requests = connectRequest("/friends/requests", token)
+                    val friendData = connectRequest("/friends", token)
+
+                    val requestList = mutableListOf<Pair<String, String>>()
+                    val requestArray = requests.optJSONArray("requests")
+                    for (i in 0 until (requestArray?.length() ?: 0)) {
+                        val item = requestArray!!.getJSONObject(i)
+                        requestList.add(
+                            item.getString("requestId") to item.getString("username")
+                        )
+                    }
+
+                    val friendList = mutableListOf<String>()
+                    val friendArray = friendData.optJSONArray("friends")
+                    for (i in 0 until (friendArray?.length() ?: 0)) {
+                        friendList.add(friendArray!!.getJSONObject(i).getString("username"))
+                    }
+
+                    Pair(requestList, friendList)
+                }
+
+                incomingRequests = data.first
+                friends = data.second
+                message = "Bilgiler güncellendi."
+            } catch (e: Exception) {
+                message = e.message ?: "Bilgiler alınamadı."
+            }
+            loading = false
+        }
+    }
+
     LaunchedEffect(Unit) {
         savedUsername = prefs.getString("username", "") ?: ""
         loggedIn = prefs.getString("token", null) != null
+    }
+
+    LaunchedEffect(loggedIn) {
+        if (loggedIn) loadSocialData()
     }
 
     Column(
@@ -58,7 +137,199 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
 
         if (loggedIn) {
             Text("Hoş geldin, $savedUsername!", fontSize = 20.sp)
-            Text("CBX Connect hesabına giriş yaptın.")
+
+            Button(
+                onClick = { loadSocialData() },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !loading
+            ) {
+                Text("Bilgileri yenile")
+            }
+
+            HorizontalDivider()
+
+            Text("Arkadaş ara", fontSize = 19.sp)
+
+            OutlinedTextField(
+                value = searchText,
+                onValueChange = { searchText = it },
+                label = { Text("Kullanıcı adı") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+
+            Button(
+                onClick = {
+                    if (searchText.trim().length < 2) {
+                        message = "En az 2 karakter gir."
+                    } else {
+                        scope.launch {
+                            loading = true
+                            try {
+                                val query = URLEncoder.encode(searchText.trim(), "UTF-8")
+                                val result = withContext(Dispatchers.IO) {
+                                    connectRequest("/users/search?username=$query", token)
+                                }
+                                val array = result.optJSONArray("users")
+                                val list = mutableListOf<String>()
+                                for (i in 0 until (array?.length() ?: 0)) {
+                                    list.add(array!!.getJSONObject(i).getString("username"))
+                                }
+                                searchResults = list
+                                message = if (list.isEmpty()) {
+                                    "Kullanıcı bulunamadı."
+                                } else {
+                                    "${list.size} kullanıcı bulundu."
+                                }
+                            } catch (e: Exception) {
+                                message = e.message ?: "Arama başarısız."
+                            }
+                            loading = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !loading
+            ) {
+                Text("Ara")
+            }
+
+            searchResults.forEach { foundUser ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(foundUser)
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    loading = true
+                                    try {
+                                        val data = JSONObject().put("username", foundUser)
+                                        val result = withContext(Dispatchers.IO) {
+                                            connectRequest(
+                                                "/friends/request",
+                                                token,
+                                                "POST",
+                                                data
+                                            )
+                                        }
+                                        message = result.optString("message", "İstek gönderildi.")
+                                    } catch (e: Exception) {
+                                        message = e.message ?: "İstek gönderilemedi."
+                                    }
+                                    loading = false
+                                }
+                            },
+                            enabled = !loading
+                        ) {
+                            Text("İstek gönder")
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Text("Gelen arkadaşlık istekleri", fontSize = 19.sp)
+
+            if (incomingRequests.isEmpty()) {
+                Text("Bekleyen isteğin yok.", color = Color.Gray)
+            }
+
+            incomingRequests.forEach { request ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(request.second)
+                        Row {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        loading = true
+                                        try {
+                                            val data = JSONObject()
+                                                .put("requestId", request.first)
+                                                .put("action", "accept")
+                                            withContext(Dispatchers.IO) {
+                                                connectRequest(
+                                                    "/friends/respond",
+                                                    token,
+                                                    "POST",
+                                                    data
+                                                )
+                                            }
+                                            message = "Arkadaşlık kabul edildi."
+                                            loadSocialData()
+                                        } catch (e: Exception) {
+                                            message = e.message ?: "İşlem başarısız."
+                                        }
+                                        loading = false
+                                    }
+                                },
+                                enabled = !loading
+                            ) {
+                                Text("Kabul et")
+                            }
+
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        loading = true
+                                        try {
+                                            val data = JSONObject()
+                                                .put("requestId", request.first)
+                                                .put("action", "reject")
+                                            withContext(Dispatchers.IO) {
+                                                connectRequest(
+                                                    "/friends/respond",
+                                                    token,
+                                                    "POST",
+                                                    data
+                                                )
+                                            }
+                                            message = "İstek reddedildi."
+                                            loadSocialData()
+                                        } catch (e: Exception) {
+                                            message = e.message ?: "İşlem başarısız."
+                                        }
+                                        loading = false
+                                    }
+                                },
+                                enabled = !loading
+                            ) {
+                                Text("Reddet")
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Text("Arkadaşlarım", fontSize = 19.sp)
+
+            if (friends.isEmpty()) {
+                Text("Henüz arkadaşın yok.", color = Color.Gray)
+            }
+
+            friends.forEach { friend ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text(friend, Modifier.padding(16.dp))
+                }
+            }
+
+            HorizontalDivider()
+
             Button(
                 onClick = {
                     prefs.edit().clear().apply()
@@ -66,6 +337,9 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
                     savedUsername = ""
                     username = ""
                     password = ""
+                    searchResults = emptyList()
+                    incomingRequests = emptyList()
+                    friends = emptyList()
                     message = "Oturum kapatıldı."
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -123,36 +397,23 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
                                         if (isRegister) put("email", email.trim())
                                     }
 
-                                    val body = data.toString().toRequestBody(
-                                        "application/json; charset=utf-8".toMediaType()
+                                    val json = connectRequest(
+                                        "/${if (isRegister) "register" else "login"}",
+                                        method = "POST",
+                                        data = data
                                     )
 
-                                    val request = Request.Builder()
-                                        .url("$CBX_API/${if (isRegister) "register" else "login"}")
-                                        .post(body)
-                                        .build()
-
-                                    connectClient.newCall(request).execute().use { response ->
-                                        val text = response.body?.string().orEmpty()
-                                        val json = JSONObject(text.ifBlank { "{}" })
-
-                                        if (response.isSuccessful) {
-                                            if (isRegister) {
-                                                "Kayıt başarılı. Şimdi giriş yapabilirsin."
-                                            } else {
-                                                val token = json.getString("token")
-                                                prefs.edit()
-                                                    .putString("token", token)
-                                                    .putString("username", json.getString("username"))
-                                                    .apply()
-                                                "Giriş başarılı."
-                                            }
-                                        } else {
-                                            json.optString("error", "İşlem başarısız.")
-                                        }
+                                    if (isRegister) {
+                                        "Kayıt başarılı. Şimdi giriş yapabilirsin."
+                                    } else {
+                                        prefs.edit()
+                                            .putString("token", json.getString("token"))
+                                            .putString("username", json.getString("username"))
+                                            .apply()
+                                        "Giriş başarılı."
                                     }
                                 } catch (e: Exception) {
-                                    "Sunucuya bağlanılamadı: ${e.message ?: "Bağlantı hatası"}"
+                                    e.message ?: "Sunucuya bağlanılamadı."
                                 }
                             }
 
