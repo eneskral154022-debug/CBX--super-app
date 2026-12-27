@@ -79,7 +79,8 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
     var searchText by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf(listOf<String>()) }
     var incomingRequests by remember { mutableStateOf(listOf<Pair<String, String>>()) }
-    var friends by remember { mutableStateOf(listOf<String>()) }
+    var friends by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var selectedFriend by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val token = prefs.getString("token", null) ?: ""
 
@@ -100,10 +101,11 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
                         )
                     }
 
-                    val friendList = mutableListOf<String>()
+                    val friendList = mutableListOf<Pair<String, String>>()
                     val friendArray = friendData.optJSONArray("friends")
                     for (i in 0 until (friendArray?.length() ?: 0)) {
-                        friendList.add(friendArray!!.getJSONObject(i).getString("username"))
+                        val item = friendArray!!.getJSONObject(i)
+                        friendList.add(item.getString("id") to item.getString("username"))
                     }
 
                     Pair(requestList, friendList)
@@ -126,6 +128,16 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
 
     LaunchedEffect(loggedIn) {
         if (loggedIn) loadSocialData()
+    }
+
+    selectedFriend?.let { friend ->
+        CbxMessagingScreen(
+            friendId = friend.first,
+            friendName = friend.second,
+            token = token,
+            onBack = { selectedFriend = null }
+        )
+        return
     }
 
     Column(
@@ -325,10 +337,17 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
 
             friends.forEach { friend ->
                 Card(
+                    onClick = { selectedFriend = friend },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text(friend, Modifier.padding(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(friend.second)
+                        Text("Mesaj yaz", color = Color(0xFF3478F6))
+                    }
                 }
             }
 
@@ -344,6 +363,7 @@ fun ConnectAuthScreen(modifier: Modifier = Modifier) {
                     searchResults = emptyList()
                     incomingRequests = emptyList()
                     friends = emptyList()
+                    selectedFriend = null
                     message = "Oturum kapatıldı."
                 },
                 modifier = Modifier.fillMaxWidth()
