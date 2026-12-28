@@ -240,7 +240,7 @@ fun CbxMessagingScreen(
         try {
             val client = OkHttpClient()
             val request = Request.Builder()
-                .url("https://preserve-lovely-gotta-adopted.trycloudflare.com/messages/$friendId")
+                .url("https://children-landscapes-six-adopt.trycloudflare.com/messages/$friendId")
                 .header("Authorization", "Bearer $token")
                 .get()
                 .build()
@@ -275,7 +275,7 @@ fun CbxMessagingScreen(
         val client = OkHttpClient()
 
         val request = Request.Builder()
-            .url("wss://ideas-windsor-urge-conversation.trycloudflare.com")
+            .url("wss://wearing-turning-carried-depend.trycloudflare.com")
             .build()
 
         val listener = object : WebSocketListener() {
