@@ -1,5 +1,15 @@
 package com.cbx.superapp
 
+import java.util.UUID
+import org.webrtc.SessionDescription
+import org.webrtc.PeerConnection
+import org.webrtc.IceCandidate
+import androidx.core.content.ContextCompat
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.content.pm.PackageManager
+import android.Manifest
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -40,11 +50,197 @@ fun CbxMessagingScreen(
     var status by remember { mutableStateOf("Bağlanıyor...") }
     var socket by remember { mutableStateOf<WebSocket?>(null) }
 
+    var rtc by remember { mutableStateOf<CbxWebRtc?>(null) }
+    var callId by remember { mutableStateOf("") }
+    var incomingOffer by remember { mutableStateOf<JSONObject?>(null) }
+    val queuedIceCandidates = remember { mutableStateListOf<IceCandidate>() }
+    var incomingCall by remember { mutableStateOf(false) }
+    var inCall by remember { mutableStateOf(false) }
+    var muted by remember { mutableStateOf(false) }
+    var callStatus by remember { mutableStateOf("") }
+    val context = LocalContext.current
+
+    var pendingCallAction by remember { mutableStateOf("") }
+
+    var startCallAction: () -> Unit = {}
+    var acceptCallAction: () -> Unit = {}
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (pendingCallAction == "start") startCallAction()
+            if (pendingCallAction == "accept") acceptCallAction()
+        } else {
+            callStatus = "Mikrofon izni gerekli."
+        }
+        pendingCallAction = ""
+    }
+
+    fun sendSignal(type: String, extra: JSONObject = JSONObject()) {
+        val packet = JSONObject()
+            .put("type", type)
+            .put("receiverId", friendId)
+            .put("callId", callId)
+
+        val keys = extra.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            packet.put(key, extra.get(key))
+        }
+        socket?.send(packet.toString())
+    }
+
+    fun finishCall(sendHangup: Boolean) {
+        if (sendHangup && callId.isNotBlank()) {
+            sendSignal("call_hangup")
+        }
+        rtc?.close()
+        rtc = null
+        inCall = false
+        incomingCall = false
+        incomingOffer = null
+        muted = false
+        callId = ""
+    }
+
+    startCallAction = {
+        callId = UUID.randomUUID().toString()
+        callStatus = "Aranıyor..."
+        val engine = CbxWebRtc(
+            context,
+            onIceCandidate = { candidate ->
+                sendSignal(
+                    "ice_candidate",
+                    JSONObject().put(
+                        "candidate",
+                        JSONObject()
+                            .put("sdpMid", candidate.sdpMid)
+                            .put("sdpMLineIndex", candidate.sdpMLineIndex)
+                            .put("candidate", candidate.sdp)
+                    )
+                )
+            },
+            onConnectionState = { state ->
+                callStatus = state.toString()
+                if (state == PeerConnection.PeerConnectionState.CONNECTED) {
+                    inCall = true
+                }
+                if (state == PeerConnection.PeerConnectionState.FAILED ||
+                    state == PeerConnection.PeerConnectionState.DISCONNECTED
+                ) {
+                    callStatus = "Bağlantı kesildi"
+                }
+            }
+        )
+        rtc = engine
+        if (engine.createPeer()) {
+            engine.createOffer { offer ->
+                if (offer != null) {
+                    sendSignal(
+                        "call_offer",
+                        JSONObject()
+                            .put("callType", "audio")
+                            .put(
+                                "sdp",
+                                JSONObject()
+                                    .put("type", offer.type.canonicalForm())
+                                    .put("sdp", offer.description)
+                            )
+                    )
+                } else {
+                    callStatus = "Arama başlatılamadı"
+                }
+            }
+        } else {
+            callStatus = "Bağlantı hazırlanamadı"
+        }
+    }
+
+    acceptCallAction = {
+        val offerData = incomingOffer
+        val sdp = offerData?.optJSONObject("sdp")
+        if (sdp != null) {
+            val engine = CbxWebRtc(
+                context,
+                onIceCandidate = { candidate ->
+                    sendSignal(
+                        "ice_candidate",
+                        JSONObject().put(
+                            "candidate",
+                            JSONObject()
+                                .put("sdpMid", candidate.sdpMid)
+                                .put("sdpMLineIndex", candidate.sdpMLineIndex)
+                                .put("candidate", candidate.sdp)
+                        )
+                    )
+                },
+                onConnectionState = { state ->
+                    callStatus = state.toString()
+                    if (state == PeerConnection.PeerConnectionState.CONNECTED) {
+                        inCall = true
+                    }
+                }
+            )
+            rtc = engine
+            if (engine.createPeer()) {
+                engine.setRemoteDescription(
+                    SessionDescription(
+                        SessionDescription.Type.OFFER,
+                        sdp.optString("sdp")
+                    )
+                ) { success ->
+                    if (success) {
+                        queuedIceCandidates.toList().forEach {
+                            engine.addIceCandidate(it)
+                        }
+                        queuedIceCandidates.clear()
+
+                        engine.createAnswer { answer ->
+                            if (answer != null) {
+                                sendSignal(
+                                    "call_answer",
+                                    JSONObject().put(
+                                        "sdp",
+                                        JSONObject()
+                                            .put("type", answer.type.canonicalForm())
+                                            .put("sdp", answer.description)
+                                    )
+                                )
+                                incomingCall = false
+                                callStatus = "Cevap gönderildi"
+                            } else {
+                                callStatus = "Cevap oluşturulamadı"
+                            }
+                        }
+                    } else {
+                        callStatus = "Arama teklifi alınamadı"
+                    }
+                }
+            }
+        }
+    }
+
+    fun requestCallPermission(action: String) {
+        pendingCallAction = action
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingCallAction = ""
+            if (action == "start") startCallAction()
+            if (action == "accept") acceptCallAction()
+        } else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+
+
     LaunchedEffect(friendId, token) {
         try {
             val client = OkHttpClient()
             val request = Request.Builder()
-                .url("http://127.0.0.1:3000/messages/$friendId")
+                .url("https://preserve-lovely-gotta-adopted.trycloudflare.com/messages/$friendId")
                 .header("Authorization", "Bearer $token")
                 .get()
                 .build()
@@ -79,7 +275,7 @@ fun CbxMessagingScreen(
         val client = OkHttpClient()
 
         val request = Request.Builder()
-            .url("ws://127.0.0.1:3001")
+            .url("wss://ideas-windsor-urge-conversation.trycloudflare.com")
             .build()
 
         val listener = object : WebSocketListener() {
@@ -111,6 +307,66 @@ fun CbxMessagingScreen(
                             }
 
                             "error" -> status = data.optString("message")
+
+                        "call_offer" -> {
+                            if (data.optString("senderId") == friendId) {
+                                callId = data.optString("callId")
+                                incomingOffer = data
+                                incomingCall = true
+                                callStatus = "${friendName} arıyor..."
+                            }
+                        }
+
+                        "call_answer" -> {
+                            if (data.optString("senderId") == friendId &&
+                                data.optString("callId") == callId
+                            ) {
+                                val sdp = data.optJSONObject("sdp")
+                                if (sdp != null) {
+                                    rtc?.setRemoteDescription(
+                                        SessionDescription(
+                                            SessionDescription.Type.ANSWER,
+                                            sdp.optString("sdp")
+                                        )
+                                    ) { success ->
+                                        callStatus = if (success) "Bağlandı" else "Cevap alınamadı"
+                                        inCall = success
+                                    }
+                                }
+                            }
+                        }
+
+                        "ice_candidate" -> {
+                            if (data.optString("senderId") == friendId &&
+                                data.optString("callId") == callId
+                            ) {
+                                val candidate = data.optJSONObject("candidate")
+                                if (candidate != null) {
+                                    val ice = IceCandidate(
+                                        candidate.optString("sdpMid"),
+                                        candidate.optInt("sdpMLineIndex"),
+                                        candidate.optString("candidate")
+                                    )
+                                    val activeRtc = rtc
+                                    if (activeRtc != null) {
+                                        activeRtc.addIceCandidate(ice)
+                                    } else {
+                                        queuedIceCandidates.add(ice)
+                                    }
+                                }
+                            }
+                        }
+
+                        "call_reject", "call_hangup", "call_error" -> {
+                            if (data.optString("callId") == callId) {
+                                rtc?.close()
+                                rtc = null
+                                inCall = false
+                                incomingCall = false
+                                incomingOffer = null
+                                callStatus = data.optString("message", "Arama sona erdi")
+                            }
+                        }
                         }
                     } catch (_: Exception) {
                         status = "Mesaj okunamadı"
@@ -138,6 +394,28 @@ fun CbxMessagingScreen(
         }
     }
 
+    if (incomingCall) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Gelen arama") },
+            text = { Text("$friendName seni arıyor.") },
+            confirmButton = {
+                TextButton(onClick = { requestCallPermission("accept") }) {
+                    Text("Kabul et")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    sendSignal("call_reject")
+                    finishCall(false)
+                    callStatus = "Arama reddedildi"
+                }) {
+                    Text("Reddet")
+                }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -148,9 +426,24 @@ fun CbxMessagingScreen(
             TextButton(onClick = onBack) {
                 Text("Geri")
             }
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(friendName, fontSize = 19.sp)
                 Text(status, fontSize = 12.sp, color = Color.Gray)
+                if (callStatus.isNotBlank()) {
+                    Text(callStatus, fontSize = 11.sp, color = Color.Gray)
+                }
+            }
+            if (inCall) {
+                TextButton(onClick = { muted = !muted; rtc?.setMuted(muted) }) {
+                    Text(if (muted) "Sesi aç" else "Sessiz")
+                }
+                TextButton(onClick = { finishCall(true) }) {
+                    Text("Kapat")
+                }
+            } else if (!incomingCall) {
+                TextButton(onClick = { requestCallPermission("start") }) {
+                    Text("Ara")
+                }
             }
         }
 

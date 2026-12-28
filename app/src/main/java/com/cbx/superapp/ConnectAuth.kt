@@ -26,7 +26,7 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 private val connectClient = OkHttpClient()
-private const val CBX_API = "http://127.0.0.1:3000"
+private const val CBX_API = "https://preserve-lovely-gotta-adopted.trycloudflare.com"
 
 private fun connectRequest(
     path: String,

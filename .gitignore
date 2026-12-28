@@ -1,0 +1,9 @@
+.gradle/
+build/
+**/build/
+*.backup
+*.log
+CbxWebRtc.ktam
+CbxWebRtc.ktm
+CbxWebRtc.kta
+CbxWebRtc.ktmm
